@@ -34,7 +34,7 @@ Choose it when you want full-text recall over prior sessions with ranking and pa
 ### Minimal configuration
 
 ```yaml
-- name: '@deepseek-ai/dsh-session'
+- name: '@deepseek-ai/dsh-session-store'
 - name: '@deepseek-ai/dsh-session-query-sqlite'
   config:
     path: /absolute/path/to/session-search.db
@@ -51,7 +51,6 @@ Choose it when you want full-text recall over prior sessions with ranking and pa
 | `readWindowMax` | `50` | Maximum `before`/`after` raw events for the inherited `readEvent()` |
 | `persistedReadConcurrency` | `1` | Concurrent persisted-log reads for inherited batch reads |
 | `preparedSessionCacheSize` | `5` | Cold prepared-Session observations the inherited `observeSession` reader retains for reuse |
-| `preparedSessionCacheMaxEvents` | `1,000,000` | Logical-event ceiling across cached cold observations; active leases remain pinned |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-session-query-sqlite) is the exhaustive source for every accepted field and its JSDoc.
 

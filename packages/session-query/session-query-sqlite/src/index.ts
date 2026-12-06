@@ -5,7 +5,7 @@
  */
 
 import { createHash, randomUUID, type Hash } from 'node:crypto'
-import { SESSION_FORMAT_VERSION, SessionSeq, foldSurface } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { DatabaseSync, StatementSync } from 'node:sqlite'
 import { Context, Service, type Fiber } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -19,11 +19,11 @@ import type {
 import SessionQueryEngine, {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
   assertSessionHeadersCompatible,
   extractSessionEventText,
+  foldSessionSurface,
   readColdSessionLog,
 } from '@deepseek-ai/dsh-session-query'
 import type {
@@ -121,8 +121,6 @@ export interface Config extends SessionQueryConfig {
   persistedReadConcurrency?: number
   /** Maximum cold prepared-Session observations the inherited reader retains for reuse. Defaults to 5. */
   preparedSessionCacheSize?: number
-  /** Maximum logical events retained by inherited cold observations. Defaults to 1,000,000. */
-  preparedSessionCacheMaxEvents?: number
 }
 
 interface ResolvedConfig {
@@ -135,7 +133,6 @@ interface ResolvedConfig {
   readWindowMax: number
   persistedReadConcurrency: number
   preparedSessionCacheSize: number
-  preparedSessionCacheMaxEvents: number
 }
 
 /** One live session as observed for reconciliation: no log content is cloned. */
@@ -275,8 +272,6 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       .min(1)
       .max(Number.MAX_SAFE_INTEGER)
       .default(SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE),
-    preparedSessionCacheMaxEvents: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER)
-      .default(SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS),
   })
 
   /** Validated and defaulted backend configuration. */
@@ -589,7 +584,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
             assertNotAborted(signal)
             assertSessionHeadersCompatible(entry.header, loaded.header)
             entry.loaded = { header: loaded.header, inheritedEventCount: loaded.inheritedEventCount,
-              events: loaded.events, fold: safeFoldSurface(loaded.events) }
+              events: loaded.events, fold: foldSessionSurface(loaded.events) }
           }
           assertNotAborted(signal)
           const afterSnapshots = await persistence.list(listOptions)
@@ -648,7 +643,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
         length: 0,
         lastEvent: undefined,
         stream: createHash('sha256'),
-        fold: safeFoldSurface(events),
+        fold: foldSessionSurface(events),
         foldReplacements: 0,
         indexedFingerprint: undefined,
         indexedSeq: -1,
@@ -663,7 +658,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     }
     if (cache.events !== events) {
       cache.events = events
-      cache.fold = safeFoldSurface(events)
+      cache.fold = foldSessionSurface(events)
     }
     cache.length = events.length
     cache.lastEvent = events[events.length - 1]
@@ -1104,20 +1099,6 @@ function materializePersistenceSnapshots(
   return result
 }
 
-/** Fold one log and map surface violations to the search error contract. */
-function safeFoldSurface(events: readonly SessionEvent[]): SurfaceFoldResult {
-  try {
-    return foldSurface(events)
-  } catch (error: unknown) {
-    throw new SessionQueryError(
-      /* v8 ignore next -- foldSurface throws Error instances */
-      `invalid session surface: ${error instanceof Error ? error.message : 'unknown error'}`,
-      'SESSION_QUERY_INVALID_SURFACE',
-      { cause: error },
-    )
-  }
-}
-
 function samePersistenceSnapshots(
   before: ReadonlyMap<SessionId, ObservedPersistedSession>,
   after: ReadonlyMap<SessionId, ObservedPersistedSession>,
@@ -1241,8 +1222,6 @@ function resolveConfig(config: Config): ResolvedConfig {
       ?? SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
     preparedSessionCacheSize: config.preparedSessionCacheSize
       ?? SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-    preparedSessionCacheMaxEvents: config.preparedSessionCacheMaxEvents
-      ?? SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS,
   }
   if (typeof resolved.path !== 'string' || resolved.path.trim().length === 0) {
     throw invalidConfig('path must not be blank')
@@ -1261,14 +1240,8 @@ function resolveConfig(config: Config): ResolvedConfig {
   ) {
     throw invalidConfig('persistedReadConcurrency must be a positive safe integer')
   }
-  if (
-    !Number.isSafeInteger(resolved.preparedSessionCacheSize)
-    || resolved.preparedSessionCacheSize < 1
-  ) {
+  if (!Number.isSafeInteger(resolved.preparedSessionCacheSize) || resolved.preparedSessionCacheSize < 1) {
     throw invalidConfig('preparedSessionCacheSize must be a positive safe integer')
-  }
-  if (!Number.isSafeInteger(resolved.preparedSessionCacheMaxEvents) || resolved.preparedSessionCacheMaxEvents < 1) {
-    throw invalidConfig('preparedSessionCacheMaxEvents must be a positive safe integer')
   }
   if (resolved.defaultLimit > resolved.maxLimit) {
     throw invalidConfig('defaultLimit must be less than or equal to maxLimit')

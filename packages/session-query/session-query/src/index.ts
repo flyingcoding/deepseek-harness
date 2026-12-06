@@ -7,12 +7,13 @@
 import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
 import { Context, Service } from '@deepseek-ai/cordis'
 import {
-  Session,
+  type Session,
   SessionSeq,
   snapshotSessionEvent,
   type SessionId,
   type SessionSeq as SessionSeqType,
 } from '@deepseek-ai/dsh-session'
+import { validateSessionLog } from '@deepseek-ai/dsh-session-store'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { foldSessionTitle } from '@deepseek-ai/dsh-session-title'
 import type { SessionTitleSnapshot } from '@deepseek-ai/dsh-session-title'
@@ -42,7 +43,6 @@ import type {
 import {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
   type Config,
@@ -69,7 +69,6 @@ export type { Config, SessionQueryErrorCode } from './config.ts'
 export {
   SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY,
   SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE,
-  SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS,
   SESSION_QUERY_READ_WINDOW_MAX,
   SessionQueryError,
 } from './config.ts'
@@ -77,6 +76,7 @@ export { readColdSessionLog } from './cold-read.ts'
 export type { ColdSessionLog } from './cold-read.ts'
 export { extractSessionEventText } from './extraction.ts'
 export { buildSessionEventRecords, buildSessionEventSearchDocuments } from './documents.ts'
+export { foldSessionSurface } from './surface-fold.ts'
 export {
   compileSessionTextFilter,
   filterSessionEventDocuments,
@@ -133,16 +133,8 @@ export abstract class SessionQueryEngine extends Service {
         'SESSION_QUERY_INVALID_CONFIG',
       )
     }
-    const preparedSessionCacheMaxEvents = config.preparedSessionCacheMaxEvents
-      ?? SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS
-    if (!Number.isSafeInteger(preparedSessionCacheMaxEvents) || preparedSessionCacheMaxEvents < 1) {
-      throw new SessionQueryError(
-        'session-query: preparedSessionCacheMaxEvents must be a positive safe integer',
-        'SESSION_QUERY_INVALID_CONFIG',
-      )
-    }
     this._corpus = new SessionCorpus(ctx, persistedReadConcurrency)
-    this._observations = new SessionObservationReader(ctx, preparedSessionCacheSize, preparedSessionCacheMaxEvents)
+    this._observations = new SessionObservationReader(ctx, preparedSessionCacheSize)
   }
 
   /** Register the Session-list metadata projection for this service's lifetime. */
@@ -170,18 +162,6 @@ export abstract class SessionQueryEngine extends Service {
     options: SessionObservationOptions = {},
   ): Promise<SessionObservation> {
     return this._observations.read(sessionId, options)
-  }
-
-  /**
-   * Inspect domain-owned state without attaching or resuming a cold Session.
-   * The getter runs synchronously after preparation and must not mutate or retain the Session.
-   * @param sessionId - logical Session identity.
-   * @param read - domain getter returning detached data.
-   * @param signal - preparation cancellation.
-   * @returns the getter's value at the current live or prepared cut.
-   */
-  inspectSession<T>(sessionId: SessionId, read: (session: Session) => T, signal?: AbortSignal): Promise<T> {
-    return this._observations.inspect(sessionId, read, signal)
   }
 
   /**
@@ -223,11 +203,11 @@ export abstract class SessionQueryEngine extends Service {
    */
   async readSession(sessionId: SessionId): Promise<SessionLogSnapshot> {
     const loaded = await this._corpus.load(sessionId)
-    Session.create(
-      sessionId,
-      loaded.events,
+    validateSessionLog(
       loaded.header,
+      loaded.events,
       loaded.inheritedEventCount,
+      undefined,
       currentSessionMessageProjections,
     )
     return {

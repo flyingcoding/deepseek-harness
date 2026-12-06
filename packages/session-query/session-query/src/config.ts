@@ -11,9 +11,6 @@ export const SESSION_QUERY_DEFAULT_PERSISTED_INSPECT_CONCURRENCY = 1
 /** Default maximum number of cold prepared-Session observations retained for reuse. */
 export const SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE = 5
 
-/** Default logical-event ceiling across retained cold observations. */
-export const SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_MAX_EVENTS = 1_000_000
-
 /** Backend-independent configuration inherited by every session-query implementation. */
 export interface Config {
   /** Maximum accepted raw read context on either side. Defaults to 50. */
@@ -26,8 +23,6 @@ export interface Config {
    * against this bound until released. Defaults to 5.
    */
   preparedSessionCacheSize?: number
-  /** Maximum logical events retained across cold observations; pinned leases survive eviction. Defaults to 1,000,000. */
-  preparedSessionCacheMaxEvents?: number
 }
 
 /** Stable machine-routable failure taxonomy for session reads, traces, and search. */

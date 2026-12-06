@@ -1,10 +1,8 @@
 /** Shared event metadata and semantic-document projection. */
 
-import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
-import { foldSurface } from '@deepseek-ai/dsh-session'
 import type { SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { SessionEventRecord, SessionEventSearchDocument, SessionEventSurface } from './types.ts'
-import { SessionQueryError } from './config.ts'
+import { foldSessionSurface } from './surface-fold.ts'
 import { extractSessionEventText } from './extraction.ts'
 
 /**
@@ -55,17 +53,7 @@ export function buildSessionEventSearchDocuments(
 }
 
 function classifySurface(events: readonly SessionEvent[]): Map<SessionSeq, SessionEventSurface> {
-  let folded: ReturnType<typeof foldSurface>
-  try {
-    folded = foldSurface(events, currentSessionMessageProjections)
-  } catch (error: unknown) {
-    throw new SessionQueryError(
-      /* v8 ignore next -- foldSurface throws Error instances */
-      `invalid session surface: ${error instanceof Error ? error.message : 'unknown error'}`,
-      'SESSION_QUERY_INVALID_SURFACE',
-      { cause: error },
-    )
-  }
+  const folded = foldSessionSurface(events)
   const result = new Map<SessionSeq, SessionEventSurface>()
   for (const seq of folded.nodes) result.set(seq, 'current')
   for (const replacement of folded.replacements) {
